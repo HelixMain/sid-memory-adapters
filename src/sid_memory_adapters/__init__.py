@@ -15,25 +15,32 @@ from .interface import (
     SealedLocator,
 )
 from .keys import KeyBoundary, generate_root_secret
+from .minipae_adapter import MinipaeMemoryProvider, StoreError
 from .seal import SealError
-
-# NOTE: MinipaeMemoryProvider/StoreError (.minipae_adapter) and
-# SidDraft/DraftError/UnauthorizedUpdate/requires_authorized_update
-# (.sid_draft) were imported here in the initial import but those modules
-# were not included in the repo, so the package could not be imported at
-# all. They are omitted until the modules land; see report to Bino.
+from .sid_draft import (
+    DraftError,
+    SidDraft,
+    UnauthorizedUpdate,
+    requires_authorized_update,
+)
 
 __all__ = [
     "AgentRef",
+    "DraftError",
     "EngramPointer",
     "KeyBoundary",
     "MemoryProvider",
     "MemoryRoot",
+    "MinipaeMemoryProvider",
     "Namespace",
     "OwnerRef",
     "SealError",
     "SealedLocator",
+    "SidDraft",
+    "StoreError",
+    "UnauthorizedUpdate",
     "generate_root_secret",
+    "requires_authorized_update",
 ]
 
 __version__ = "0.1.0"
