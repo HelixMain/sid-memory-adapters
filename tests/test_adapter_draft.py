@@ -113,6 +113,59 @@ class BulkImportTests(unittest.TestCase):
         self.assertEqual(self.provider.get(ns2, "a/c"), "added")
 
 
+class AnchorExportTests(unittest.TestCase):
+    def setUp(self):
+        self.boundary, self.provider = make_provider()
+        self.ns = self.provider.create_namespace(OwnerRef("owner-1"), AgentRef("sid_oracle-7"))
+
+    def test_export_root_equals_memory_root_on_seeded_namespace(self):
+        self.provider.put_many(self.ns, {"anchor/one": "1", "anchor/two": "2"})
+        export = self.provider.anchor_export(self.ns)
+        self.assertEqual(export["namespace_root"], self.provider.memory_root(self.ns).root)
+        self.assertEqual(export["ns_id"], self.ns.ns_id)
+        self.assertEqual(export["count"], 2)
+
+    def test_manifest_entries_match_put_path(self):
+        pointer = self.provider.put(self.ns, "anchor/check", "value")
+        export = self.provider.anchor_export(self.ns)
+        full = self.ns.slug + "/anchor/check"
+        self.assertEqual(list(export["entries"]), [full])
+        entry = export["entries"][full]
+        self.assertEqual(entry["d_tag"], pointer.d_tag)
+        # content_hash is over the sealed stored blob, as recorded at put.
+        from sid_memory_adapters.merkle import content_hash
+        stored = self.provider.store.get(full)
+        self.assertEqual(entry["content_hash"], content_hash(stored.encode("utf-8")))
+
+    def test_empty_namespace_export_is_defined(self):
+        from sid_memory_adapters.merkle import EMPTY_ROOT
+        export = self.provider.anchor_export(self.ns)
+        self.assertEqual(export["namespace_root"], EMPTY_ROOT)
+        self.assertEqual(export["entries"], {})
+        self.assertEqual(export["count"], 0)
+
+    def test_export_is_read_only_copy_and_reflects_tombstone(self):
+        self.provider.put(self.ns, "anchor/gone", "x")
+        export = self.provider.anchor_export(self.ns)
+        export["entries"].clear()
+        export["namespace_root"] = "f" * 64
+        again = self.provider.anchor_export(self.ns)
+        self.assertEqual(again["count"], 1)
+        self.assertEqual(again["namespace_root"], self.provider.memory_root(self.ns).root)
+        self.provider.tombstone(self.ns, "anchor/gone")
+        after = self.provider.anchor_export(self.ns)
+        self.assertEqual(after["count"], 0)
+        self.assertEqual(after["entries"], {})
+
+    def test_cross_namespace_export_refused(self):
+        other = self.provider.create_namespace(OwnerRef("owner-2"), AgentRef("sid_beta-1"))
+        with self.assertRaises(StoreError):
+            self.provider.anchor_export(other.__class__(
+                owner_id="owner-1", agent_id="sid_oracle-7", slug=other.slug,
+                ns_id=other.ns_id, sealing_class=other.sealing_class,
+                fingerprint=other.fingerprint))
+
+
 class DraftTests(unittest.TestCase):
     def setUp(self):
         self.boundary, self.provider = make_provider()

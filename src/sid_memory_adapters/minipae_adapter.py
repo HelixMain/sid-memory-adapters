@@ -286,6 +286,33 @@ class MinipaeMemoryProvider(MemoryProvider):
         ]
         return MemoryRoot(root=merkle_root(leaves))
 
+    def anchor_export(self, ns: Namespace) -> dict:
+        """Read-only anchor input: SID namespace_root + recovery manifest.
+
+        Cross-side contract (Bino-routed option A): an anchor signs THIS
+        root — the §4.5 Merkle root the SID certificate commits to via
+        ``memory.namespace_root`` — never a separately computed plaintext
+        root. The manifest is the recovery checklist the adapter already
+        holds: ``{full_slug: {"d_tag": ..., "content_hash": ...}}`` for
+        every live engram (content_hash is over the sealed stored blob,
+        exactly as the put path recorded it). Contains no plaintext and
+        no keys. Returns a fresh dict each call — mutating it cannot
+        affect the provider. Empty namespace: ``namespace_root`` is the
+        §4.5 empty root, ``entries`` is ``{}``, ``count`` is 0.
+        """
+        self._check_namespace(ns)
+        index = self._index.get(ns.ns_id, {})
+        entries = {
+            slug: {"d_tag": tag, "content_hash": chash}
+            for slug, (tag, chash) in sorted(index.items())
+        }
+        return {
+            "namespace_root": self.memory_root(ns).root,
+            "ns_id": ns.ns_id,
+            "count": len(entries),
+            "entries": entries,
+        }
+
     def sealed_locator(self, ns: Namespace) -> SealedLocator:
         _, loc_key = self._check_namespace(ns)
         plaintext = json.dumps(

@@ -56,7 +56,12 @@ draft.memory_block()
 Routine writes go through `provider.put/get/tombstone` and never require a
 new SID version. Bulk import: `provider.put_many(ns, {...})` validates
 every slug/value before writing anything (invalid batches write nothing),
-then writes sequentially fail-closed; re-running is idempotent. Changing the *draft's* memory block after birth requires
+then writes sequentially fail-closed; re-running is idempotent. Anchor
+export: `provider.anchor_export(ns)` returns `{namespace_root, ns_id,
+count, entries}` — the §4.5 root the certificate commits to plus the
+slug -> {d_tag, content_hash} recovery manifest (no plaintext, no keys).
+Anchors sign this root; a minipae calendar proof is never a certificate
+`time.ots_proof`. Changing the *draft's* memory block after birth requires
 `draft.authorized_update()`; otherwise mutators raise `UnauthorizedUpdate`.
 
 ## Run the tests
