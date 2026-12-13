@@ -194,8 +194,8 @@ class MinipaeMemoryProvider(MemoryProvider):
             fingerprint=self._boundary.fingerprint(owner.owner_id, agent.agent_id),
         )
         self._index.setdefault(ns_id, {})
-        for slug, value in (seed or {}).items():
-            self.put(ns, slug, value)
+        if seed:
+            self.put_many(ns, seed)
         return ns
 
     def put(self, ns: Namespace, slug: str, value: str) -> EngramPointer:
@@ -208,6 +208,41 @@ class MinipaeMemoryProvider(MemoryProvider):
         tag = _d_tag(full, ns_key)
         self._index.setdefault(ns.ns_id, {})[full] = (tag, content_hash(blob.encode("utf-8")))
         return EngramPointer(slug=full, d_tag=tag)
+
+    def put_many(
+        self, ns: Namespace, entries: Mapping[str, str]
+    ) -> list[EngramPointer]:
+        """Bulk-import engrams (Phase 5 runtime bulk import).
+
+        Validation is all-first: every slug/value is checked (namespace
+        binding, slug grammar, str values) before anything is written, so
+        an invalid entry aborts the batch with the store untouched.
+        Writes then proceed sequentially and fail closed with
+        :class:`StoreError`; a mid-batch store failure is NOT rolled back
+        (already-written engrams stay written and indexed — bulk import
+        is resumable by re-running it, entries overwrite idempotently).
+        Returns pointers in input order.
+        """
+        ns_key, _ = self._check_namespace(ns)
+        if not isinstance(entries, Mapping):
+            raise StoreError("bulk import entries must be a mapping of slug to value")
+        planned: list[tuple[str, str]] = []
+        for slug, value in entries.items():
+            full = self._full_slug(ns, slug)  # raises StoreError pre-write
+            if not isinstance(value, str):
+                raise StoreError(f"engram value for {slug!r} must be str")
+            planned.append((full, value))
+        pointers: list[EngramPointer] = []
+        for full, value in planned:
+            blob = seal(ns_key, value.encode("utf-8"), full.encode("utf-8"))
+            self._store_set(full, blob)
+            tag = _d_tag(full, ns_key)
+            self._index.setdefault(ns.ns_id, {})[full] = (
+                tag,
+                content_hash(blob.encode("utf-8")),
+            )
+            pointers.append(EngramPointer(slug=full, d_tag=tag))
+        return pointers
 
     def get(self, ns: Namespace, slug: str) -> str | None:
         ns_key, _ = self._check_namespace(ns)

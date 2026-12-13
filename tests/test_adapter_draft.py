@@ -72,6 +72,47 @@ class AdapterTests(unittest.TestCase):
         self.assertEqual(opened["namespace_root"], self.provider.memory_root(ns).root)
 
 
+class BulkImportTests(unittest.TestCase):
+    def setUp(self):
+        self.boundary, self.provider = make_provider()
+        self.ns = self.provider.create_namespace(OwnerRef("owner-1"), AgentRef("sid_oracle-7"))
+
+    def test_put_many_round_trip_and_root(self):
+        empty = self.provider.memory_root(self.ns).root
+        pointers = self.provider.put_many(
+            self.ns, {"bulk/one": "1", "bulk/two": "2", "bulk/three": "3"}
+        )
+        self.assertEqual([p.slug for p in pointers], [
+            self.ns.slug + "/bulk/one",
+            self.ns.slug + "/bulk/two",
+            self.ns.slug + "/bulk/three",
+        ])
+        self.assertEqual(self.provider.get(self.ns, "bulk/two"), "2")
+        self.assertNotEqual(self.provider.memory_root(self.ns).root, empty)
+
+    def test_invalid_entry_aborts_before_any_write(self):
+        with self.assertRaises(StoreError):
+            self.provider.put_many(self.ns, {"bulk/ok": "x", "Bad Slug!": "y"})
+        self.assertIsNone(self.provider.get(self.ns, "bulk/ok"))
+        self.assertEqual(self.provider.store.list(self.ns.slug), {})
+
+    def test_cross_namespace_entry_aborts_before_any_write(self):
+        with self.assertRaises(StoreError):
+            self.provider.put_many(
+                self.ns, {"bulk/ok": "x", "mem/genteam/evil": "y"}
+            )
+        self.assertEqual(self.provider.store.list(self.ns.slug), {})
+
+    def test_seed_uses_bulk_path_and_reimport_is_idempotent(self):
+        ns2 = self.provider.create_namespace(
+            OwnerRef("owner-2"), AgentRef("sid_beta-1"), seed={"a/b": "seeded"}
+        )
+        self.assertEqual(self.provider.get(ns2, "a/b"), "seeded")
+        self.provider.put_many(ns2, {"a/b": "seeded", "a/c": "added"})
+        self.assertEqual(self.provider.get(ns2, "a/b"), "seeded")
+        self.assertEqual(self.provider.get(ns2, "a/c"), "added")
+
+
 class DraftTests(unittest.TestCase):
     def setUp(self):
         self.boundary, self.provider = make_provider()

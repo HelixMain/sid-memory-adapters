@@ -54,7 +54,9 @@ draft.memory_block()
 5. sealed locator for the draft — opaque without the boundary key.
 
 Routine writes go through `provider.put/get/tombstone` and never require a
-new SID version. Changing the *draft's* memory block after birth requires
+new SID version. Bulk import: `provider.put_many(ns, {...})` validates
+every slug/value before writing anything (invalid batches write nothing),
+then writes sequentially fail-closed; re-running is idempotent. Changing the *draft's* memory block after birth requires
 `draft.authorized_update()`; otherwise mutators raise `UnauthorizedUpdate`.
 
 ## Run the tests
