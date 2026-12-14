@@ -13,6 +13,9 @@ agent) key derived inside `KeyBoundary`. The map below is therefore one row per
 | 4 | `open_seal` | `src/sid_memory_adapters/seal.py:45` | AES-256-GCM with the namespace as AAD: a blob sealed for one tenant does not open under another's key *or* under another namespace's context | "a blob sealed for one tenant does not open under another" |
 | 5 | `MinipaeMemoryProvider.get` / `put` | `src/sid_memory_adapters/minipae_adapter.py:247` | every read/write goes through the derived key; a wrong key is a `SealError`, never plaintext | `test_adapter_draft.py` |
 
+| 6 | `MinipaeMemoryProvider.get/put/tombstone/create_namespace` | `src/sid_memory_adapters/minipae_adapter.py` `_allow`/`_refuse`, `audit.py` | one append per decision (`memory.read.allowed`, `memory.read.refused`, ...) with agent as `sid` and owner as `tenant`; unwritable log refuses the operation | `tests/test_audit.py` "an unwritable log refuses the operation" |
+| 7 | listing | `python3 -m sid_memory_adapters.audit <path>` | owner-only: local file read, no write verb | "the module CLI prints the log" |
+
 ## Rotation
 
 No token exists here, so there is no overlap window to declare. Rotating the

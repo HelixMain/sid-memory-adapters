@@ -116,8 +116,13 @@ class MinipaeMemoryProvider(MemoryProvider):
         *,
         client: object | None = None,
         store: object | None = None,
+        audit: object | None = None,
     ) -> None:
         self._boundary = boundary
+        # Optional append-only decision log (§13). With one present, every read
+        # and write records allow or refuse before it happens, and a log that
+        # cannot be written refuses the operation instead of acting unlogged.
+        self._audit = audit
         self._store = client if client is not None else store
         if self._store is None:
             self._store = InMemoryEngramStore()
@@ -127,6 +132,48 @@ class MinipaeMemoryProvider(MemoryProvider):
     @property
     def store(self) -> object:
         return self._store
+
+    # -- audit ------------------------------------------------------------
+
+    def _audit_entry(
+        self,
+        *,
+        decision: str,
+        code: str,
+        operation: str,
+        ns: Namespace | None = None,
+        note: str | None = None,
+    ) -> None:
+        if self._audit is None:
+            return
+        entry = {
+            "decision": decision,
+            "code": code,
+            "surface": f"MinipaeMemoryProvider.{operation}",
+            "actor": None,
+            "sid": ns.agent_id if ns is not None else None,
+            "tenant": ns.owner_id if ns is not None else None,
+        }
+        if note is not None:
+            entry["note"] = note
+        self._audit.append(entry)
+
+    def _refuse(self, operation: str, ns: Namespace | None, exc: Exception) -> None:
+        self._audit_entry(
+            decision="refuse",
+            code=f"{operation}.refused",
+            operation=operation,
+            ns=ns,
+            note=str(exc),
+        )
+
+    def _allow(self, operation: str, ns: Namespace) -> None:
+        self._audit_entry(
+            decision="allow",
+            code=f"{operation}.allowed",
+            operation=operation,
+            ns=ns,
+        )
 
     # -- internal helpers -------------------------------------------------
 
@@ -193,16 +240,23 @@ class MinipaeMemoryProvider(MemoryProvider):
             sealing_class=SEALING_CLASS,
             fingerprint=self._boundary.fingerprint(owner.owner_id, agent.agent_id),
         )
+        # A namespace handle is itself an authorisation decision (§13).
+        self._allow("memory.namespace", ns)
         self._index.setdefault(ns_id, {})
         if seed:
             self.put_many(ns, seed)
         return ns
 
     def put(self, ns: Namespace, slug: str, value: str) -> EngramPointer:
-        ns_key, _ = self._check_namespace(ns)
-        full = self._full_slug(ns, slug)
-        if not isinstance(value, str):
-            raise StoreError("engram value must be str")
+        try:
+            ns_key, _ = self._check_namespace(ns)
+            full = self._full_slug(ns, slug)
+            if not isinstance(value, str):
+                raise StoreError("engram value must be str")
+        except StoreError as exc:
+            self._refuse("memory.write", ns, exc)
+            raise
+        self._allow("memory.write", ns)
         blob = seal(ns_key, value.encode("utf-8"), full.encode("utf-8"))
         self._store_set(full, blob)
         tag = _d_tag(full, ns_key)
@@ -245,8 +299,13 @@ class MinipaeMemoryProvider(MemoryProvider):
         return pointers
 
     def get(self, ns: Namespace, slug: str) -> str | None:
-        ns_key, _ = self._check_namespace(ns)
-        full = self._full_slug(ns, slug)
+        try:
+            ns_key, _ = self._check_namespace(ns)
+            full = self._full_slug(ns, slug)
+        except StoreError as exc:
+            self._refuse("memory.read", ns, exc)
+            raise
+        self._allow("memory.read", ns)
         blob = self._store_get(full)
         if blob is None:
             return None
@@ -256,8 +315,13 @@ class MinipaeMemoryProvider(MemoryProvider):
             raise StoreError(f"sealed engram at {full!r} failed to open: {exc}") from exc
 
     def tombstone(self, ns: Namespace, slug: str) -> EngramPointer:
-        ns_key, _ = self._check_namespace(ns)
-        full = self._full_slug(ns, slug)
+        try:
+            ns_key, _ = self._check_namespace(ns)
+            full = self._full_slug(ns, slug)
+        except StoreError as exc:
+            self._refuse("memory.tombstone", ns, exc)
+            raise
+        self._allow("memory.tombstone", ns)
         tag = _d_tag(full, ns_key)
         deleted = False
         delete = getattr(self._store, "delete", None)
