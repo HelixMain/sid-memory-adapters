@@ -1,4 +1,6 @@
 """MinipaeMemoryProvider + SidDraft tests (offline in-memory store)."""
+import hashlib
+import hmac
 import unittest
 
 from sid_memory_adapters import (
@@ -164,6 +166,105 @@ class AnchorExportTests(unittest.TestCase):
                 owner_id="owner-1", agent_id="sid_oracle-7", slug=other.slug,
                 ns_id=other.ns_id, sealing_class=other.sealing_class,
                 fingerprint=other.fingerprint))
+
+
+class AnchorConformanceTests(unittest.TestCase):
+    """Conformance proof: the root Minipae signs externally is the root
+    the SID certificate commits to, recomputed entry-for-entry.
+
+    ``anchor_export`` entries are the only input: leaf = SHA-256 of
+    ``"<d_tag>:<content_hash>"`` (spec §4.5, ``merkle.leaf_hash``),
+    root = ``merkle.merkle_root`` over those leaves. No provider
+    ``memory_root`` shortcut is trusted here \u2014 the expected root is
+    rebuilt from the exported ``(d_tag, content_hash)`` pairs alone and
+    checked against the draft certificate block and the opened sealed
+    locator, which carry the committed ``namespace_root``.
+    """
+
+    FIXED_ROOT_SECRET = b"anchor-conformance-fixture-root-secret-v1"
+
+    @staticmethod
+    def recompute_root(entries):
+        from sid_memory_adapters.merkle import leaf_hash, merkle_root
+
+        return merkle_root(
+            leaf_hash(e["d_tag"], e["content_hash"]) for e in entries.values()
+        )
+
+    def setUp(self):
+        self.assertGreaterEqual(len(self.FIXED_ROOT_SECRET), 32)
+        self.boundary = KeyBoundary(self.FIXED_ROOT_SECRET)
+        self.provider = MinipaeMemoryProvider(self.boundary)
+        self.owner = OwnerRef("owner-1")
+        self.agent = AgentRef("sid_oracle-7")
+
+    def test_exported_root_recomputes_from_entries_and_matches_cert(self):
+        draft = SidDraft.birth(
+            self.provider,
+            self.owner,
+            self.agent,
+            seed={"profile/name": "Oracle", "notes/today": "draft"},
+        )
+        ns = draft.namespace
+        pointers = self.provider.put_many(ns, {"anchor/one": "1", "anchor/two": "2"})
+        with draft.authorized_update():
+            draft.refresh_from_provider(self.provider)
+        block = draft.memory_block()
+        export = self.provider.anchor_export(ns)
+
+        # Entry-for-entry: every exported (d_tag, content_hash) is the
+        # put-path record for that slug under the SID formulas.
+        ns_key = self.boundary.namespace_key(ns.owner_id, ns.agent_id, ns.ns_id)
+        from sid_memory_adapters.merkle import content_hash
+
+        by_slug = {p.slug: p for p in pointers}
+        self.assertEqual(export["count"], 4)
+        for slug, entry in export["entries"].items():
+            expected_tag = hmac.new(
+                ns_key,
+                b"agent-memory/v1/d-tag\x00" + slug.encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()
+            self.assertEqual(entry["d_tag"], expected_tag, slug)
+            if slug in by_slug:
+                self.assertEqual(entry["d_tag"], by_slug[slug].d_tag, slug)
+            stored = self.provider.store.get(slug)
+            self.assertIsNotNone(stored, slug)
+            self.assertEqual(
+                entry["content_hash"], content_hash(stored.encode("utf-8")), slug
+            )
+
+        # The signed root is exactly the Merkle root of those entries,
+        # and exactly what the certificate block / sealed locator commit to.
+        recomputed = self.recompute_root(export["entries"])
+        self.assertEqual(recomputed, export["namespace_root"])
+        self.assertEqual(recomputed, block["namespace_root"])
+        opened = self.provider.open_locator(ns, block["locator"])
+        self.assertEqual(opened["namespace_root"], recomputed)
+        self.assertEqual(opened["ns_id"], export["ns_id"])
+
+        # Order does not matter: the §4.5 root sorts leaves.
+        shuffled = dict(reversed(list(export["entries"].items())))
+        self.assertEqual(self.recompute_root(shuffled), recomputed)
+
+    def test_tampered_entry_breaks_recomputed_root(self):
+        ns = self.provider.create_namespace(self.owner, self.agent)
+        self.provider.put(ns, "anchor/check", "value")
+        export = self.provider.anchor_export(ns)
+        slug = next(iter(export["entries"]))
+        for field in ("d_tag", "content_hash"):
+            tampered = {k: dict(v) for k, v in export["entries"].items()}
+            first = tampered[slug][field][0]
+            tampered[slug][field] = ("0" if first != "0" else "1") + tampered[slug][field][1:]
+            self.assertNotEqual(self.recompute_root(tampered), export["namespace_root"])
+
+    def test_empty_namespace_recomputes_to_empty_root(self):
+        from sid_memory_adapters.merkle import EMPTY_ROOT
+
+        ns = self.provider.create_namespace(self.owner, self.agent)
+        export = self.provider.anchor_export(ns)
+        self.assertEqual(self.recompute_root(export["entries"]), EMPTY_ROOT)
+        self.assertEqual(export["namespace_root"], EMPTY_ROOT)
 
 
 class DraftTests(unittest.TestCase):
