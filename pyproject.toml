@@ -9,10 +9,13 @@ description = "Memory-provider interface and minipae-model adapter for SID (hand
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
-# cryptography supplies AES-256-GCM only. minipae is deliberately NOT a
-# dependency: its source has no LICENSE file (open decision 5) and is read
-# as reference only — see docs/MINIPAE-REFERENCE.md.
-dependencies = ["cryptography>=41"]
+# cryptography supplies AES-256-GCM only. The floor is 49.0.0: advisory data
+# (checked 2026-12-14) lists fixes at 43.0.1, 48.0.1 and 49.0.0 for older
+# versions, so anything below it can resolve to a version with a known
+# advisory. tests/test_dependency_policy.py keeps the floor auditable.
+# minipae is deliberately NOT a dependency: its source has no LICENSE file
+# (open decision 5) and is read as reference only — see docs/MINIPAE-REFERENCE.md.
+dependencies = ["cryptography>=49.0.0"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
